@@ -67,14 +67,12 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
 /* Mapa escuro: só os mosaicos são filtrados; marcadores e rota mantêm as cores */
 .leaflet-container{background:var(#0d1520);font:inherit}
 .leaflet-tile-pane{
-  filter: invert(1) hue-rotate(180deg) brightness(.82)
-         contrast(.9) saturate(.5);
-  transition: filter .5s;
+  filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05) saturate(.65);
+  transition:filter .5s;
 }
 /* holofote: com um comboio selecionado, o fundo escurece e o comboio destaca-se */
 #map.spot .leaflet-tile-pane{
-  filter: invert(1) hue-rotate(180deg) brightness(.55)
-         contrast(.9) saturate(.4);
+  filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(1.05) saturate(.65);
 }
 .leaflet-bar{border:1px solid var(--ln)!important;box-shadow:none!important}
 .leaflet-bar a{background:var(--pn)!important;color:var(--tx)!important;border-bottom:1px solid var(--ln)!important}
