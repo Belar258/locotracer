@@ -1,55 +1,96 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RailView</title>
 
-<link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
 
 <style>
-body {
-  margin: 0;
-  display: flex;
-  height: 100vh;
-  font-family: Arial;
-}
+/* Paleta e tipografia iguais às do RAILWAY SCADA */
+:root{--bg:#0d1520;--pn:#142033;--ln:#25384f;--tx:#cfe0f2;--dim:#6f8aa6;--ok:#2ecc71;--warn:#f5b301;--bad:#ff4d4d;--acc:#38b6ff}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.4 "Consolas","Roboto Mono",monospace;display:flex;flex-direction:column}
 
-#map {
-  flex: 1;
-}
+header{display:flex;align-items:center;gap:14px;padding:8px 16px;background:#0a111b;border-bottom:2px solid var(--ln);flex-wrap:wrap}
+header h1{margin:0;font-size:18px;letter-spacing:3px;color:var(--acc)}
+.sp{flex:1}
+.chip{display:flex;align-items:center;gap:6px;padding:3px 10px;border:1px solid var(--ln);border-radius:3px;background:var(--pn)}
+.led{width:11px;height:11px;border-radius:50%;background:#394a5e;display:inline-block;box-shadow:0 0 0 1px #000 inset;flex:none}
+.led.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.led.warn{background:var(--warn);box-shadow:0 0 8px var(--warn)}
+.led.bad{background:var(--bad);box-shadow:0 0 8px var(--bad)}
 
-#panel {
-  width: 250px; /* painel mais estreito */
-  background: #f4f4f4;
-  padding: 15px;
-  border-left: 1px solid #ccc;
-}
+main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 290px;gap:8px;padding:8px}
+.pn{background:var(--pn);border:1px solid var(--ln);border-radius:4px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
+.pn>h2{margin:0;padding:5px 10px;font-size:11px;letter-spacing:2px;color:var(--dim);border-bottom:1px solid var(--ln);display:flex;justify-content:space-between;font-weight:400}
+.bd{padding:8px;overflow:auto;flex:1;min-height:0}
+#map{flex:1;min-height:0}
 
-button {
-  padding: 8px;
-  margin-top: 10px;
-  width: 100%;
-  cursor: pointer;
-}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px}
+.kv b{color:var(--dim);font-weight:400}
+.kv span{text-align:right}
+.big{font-size:18px;color:var(--acc)}
+.t-dim{color:var(--dim)}.t-bad{color:var(--bad)}.t-warn{color:var(--warn)}.t-ok{color:var(--ok)}
+
+button{background:#1c3350;color:var(--tx);border:1px solid var(--acc);padding:6px 12px;font:inherit;cursor:pointer;border-radius:3px;width:100%;margin-top:10px}
+button:hover{background:#25456b}
+button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
+
+#list .row{display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:center;padding:4px 2px;border-bottom:1px solid #1d2d42;cursor:pointer}
+#list .row:hover{background:#1a2c44}
+#list .row.sel{background:#1c3350}
+#list small{color:var(--dim)}
+
+/* Mapa escuro: só os mosaicos são filtrados; marcadores e rota mantêm as cores */
+.leaflet-container{background:var(--bg);font:inherit}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.9) saturate(.5)}
+.leaflet-bar{border:1px solid var(--ln)!important;box-shadow:none!important}
+.leaflet-bar a{background:var(--pn)!important;color:var(--tx)!important;border-bottom:1px solid var(--ln)!important}
+.leaflet-bar a:hover{background:#1c3350!important}
+.leaflet-control-attribution{background:rgba(10,17,27,.85)!important;color:var(--dim)!important}
+.leaflet-control-attribution a{color:var(--acc)!important}
+.leaflet-tooltip{background:var(--pn);color:var(--tx);border:1px solid var(--ln);box-shadow:none;font:12px "Consolas","Roboto Mono",monospace}
+.leaflet-tooltip-top:before{border-top-color:var(--ln)}
+@keyframes pulse{50%{stroke-opacity:.15;stroke-width:7px}}
+.derail{animation:pulse 1s infinite}
+
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,.8fr)}}
 </style>
 </head>
 
 <body>
 
-<div id="map"></div>
+<header>
+  <h1>RAILVIEW</h1>
+  <div class="chip"><span class="led" id="ledFb"></span><span id="txtFb">FIREBASE: A LIGAR…</span></div>
+  <div class="chip"><span id="cnt">0 comboios</span></div>
+  <div class="sp"></div>
+  <div class="chip t-dim">últ. atualização: <span id="upd" class="t-dim">—</span></div>
+</header>
 
-<div id="panel">
-  <h2>RailView</h2>
-  <div id="trainInfo">Selecione um comboio</div>
-  <button onclick="toggleRoute()">Rota</button>
-</div>
+<main>
+  <section class="pn"><h2><span>MAPA</span><span id="mapInfo" class="t-dim"></span></h2><div id="map"></div></section>
+
+  <aside class="pn">
+    <h2><span>COMBOIO SELECIONADO</span></h2>
+    <div class="bd">
+      <div id="trainInfo" class="t-dim">Selecione um comboio no mapa ou na lista.</div>
+      <button id="bRoute" onclick="toggleRoute()">Rota: OFF</button>
+      <h2 style="margin:14px -8px 6px;padding:5px 10px;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)"><span>COMBOIOS</span></h2>
+      <div id="list"></div>
+    </div>
+  </aside>
+</main>
 
 <script>
 var firebaseConfig = {
-    apiKey: "AIzaSyDQ9cMPQOG3TBU-9cB3MH0L4POWp45-Ff4",
+  apiKey: "AIzaSyDQ9cMPQOG3TBU-9cB3MH0L4POWp45-Ff4",
   authDomain: "locotracer.firebaseapp.com",
   databaseURL: "https://locotracer-default-rtdb.europe-west1.firebasedatabase.app",
   projectId: "locotracer",
@@ -62,97 +103,145 @@ firebase.initializeApp(firebaseConfig);
 var db = firebase.database();
 
 var map = L.map("map").setView([-25.9, 32.5], 12);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png").addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: "© OpenStreetMap"
+}).addTo(map);
 
 let markers = {};
+let lastData = {};
 let selectedTrain = null;
 let showRoute = false;
 let routePoints = [];
 let routeLine = null;
 
-function getColor(status) {
-  switch(status){
-    case "moving": return "#28a745"; // verde
-    case "stopped": return "#ffc107"; // amarelo
-    case "derailment": return "#dc3545"; // vermelho
-    default: return "#6c757d"; // cinza
-  }
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const val = (x, u) => (x == null || x === "") ? "—" : x + (u || "");
+
+// Estados: cores do SCADA (verde = ok, âmbar = atenção, vermelho = alarme)
+const STATUS = {
+  moving:     { c: "#2ecc71", led: "ok",   t: "EM MOVIMENTO" },
+  stopped:    { c: "#f5b301", led: "warn", t: "PARADO" },
+  derailment: { c: "#ff4d4d", led: "bad",  t: "DESCARRILAMENTO" }
+};
+const statusOf = s => STATUS[s] || { c: "#6f8aa6", led: "", t: String(s == null ? "—" : s).toUpperCase() };
+
+function markerStyle(id, t) {
+  const sel = id === selectedTrain;
+  return {
+    radius: sel ? 10 : 8,
+    color: sel ? "#38b6ff" : "#0d1520",
+    weight: sel ? 3 : 2,
+    fillColor: statusOf(t.status).c,
+    fillOpacity: 0.95
+  };
 }
 
-function updatePanel(data, lat, lng) {
-  let html = "";
-  html += "<b>Train:</b> " + selectedTrain + "<br>";
-  html += "<b>Lat:</b> " + lat.toFixed(6) + "<br>";
-  html += "<b>Lng:</b> " + lng.toFixed(6) + "<br>";
-  html += "<b>Speed:</b> " + data.speed + " km/h<br>";
-  html += "<b>Heading:</b> " + data.heading + "°<br>";
-  html += "<b>Tilt:</b> " + data.tilt + "°<br>";
-  html += "<b>Status:</b> " + data.status + "<br>";
-  document.getElementById("trainInfo").innerHTML = html;
+function updatePanel() {
+  const t = lastData[selectedTrain];
+  if (!t) {
+    $("trainInfo").innerHTML = '<span class="t-dim">Selecione um comboio no mapa ou na lista.</span>';
+    return;
+  }
+  const s = statusOf(t.status);
+  $("trainInfo").innerHTML =
+    '<div class="kv">' +
+    "<b>Comboio</b><span class='big'>" + esc(selectedTrain) + "</span>" +
+    "<b>Estado</b><span><i class='led " + s.led + "' style='margin-right:6px'></i>" + esc(s.t) + "</span>" +
+    "<b>Velocidade</b><span>" + esc(val(t.speed, " km/h")) + "</span>" +
+    "<b>Rumo</b><span>" + esc(val(t.heading, "°")) + "</span>" +
+    "<b>Inclinação</b><span>" + esc(val(t.tilt, "°")) + "</span>" +
+    "<b>Latitude</b><span>" + (t.lat != null ? Number(t.lat).toFixed(6) : "—") + "</span>" +
+    "<b>Longitude</b><span>" + (t.lng != null ? Number(t.lng).toFixed(6) : "—") + "</span>" +
+    "</div>";
+}
+
+function renderList() {
+  const ids = Object.keys(lastData).sort();
+  $("list").innerHTML = ids.length ? "" : '<span class="t-dim">Sem comboios.</span>';
+  ids.forEach(id => {
+    const s = statusOf(lastData[id].status);
+    const row = document.createElement("div");
+    row.className = "row" + (id === selectedTrain ? " sel" : "");
+    row.innerHTML = "<i class='led " + s.led + "'></i><b>" + esc(id) + "</b><small>" + esc(s.t) + "</small>";
+    row.onclick = () => selectTrain(id, true);
+    $("list").appendChild(row);
+  });
+}
+
+function clearRoute() {
+  routePoints = [];
+  if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+}
+
+function selectTrain(id, pan) {
+  if (selectedTrain !== id) clearRoute();
+  selectedTrain = id;
+  for (const k in markers) markers[k].setStyle(markerStyle(k, lastData[k] || {}));
+  if (markers[id]) markers[id].bringToFront();
+  if (pan && markers[id]) map.panTo(markers[id].getLatLng());
+  updatePanel();
+  renderList();
 }
 
 function toggleRoute() {
   showRoute = !showRoute;
-  if (!showRoute && routeLine) {
-    map.removeLayer(routeLine);
-    routeLine = null;
-  }
+  $("bRoute").textContent = "Rota: " + (showRoute ? "ON" : "OFF");
+  $("bRoute").className = showRoute ? "on" : "";
+  if (!showRoute) clearRoute();
 }
 
+// Estado da ligação ao Firebase
+db.ref(".info/connected").on("value", function(snap) {
+  const on = snap.val() === true;
+  $("ledFb").className = "led " + (on ? "ok" : "bad");
+  $("txtFb").textContent = on ? "FIREBASE: LIGADO" : "FIREBASE: SEM LIGAÇÃO";
+});
+
 db.ref("trains").on("value", function(snapshot) {
-  let trains = snapshot.val();
-  for (let id in trains) {
-    let t = trains[id];
-    let lat = t.lat;
-    let lng = t.lng;
+  const trains = snapshot.val() || {};
+  lastData = trains;
 
-    if (!markers[id]) {
-      let marker = L.circleMarker([lat, lng], {
-        radius: 8,
-        color: "#000",
-        weight: 2,
-        fillColor: getColor(t.status),
-        fillOpacity: 0.9
-      }).addTo(map);
-
-      marker.bindTooltip("Train: " + id);
-
-      marker.on("click", function() {
-        if (selectedTrain !== id) {
-          // reset rota ao trocar de comboio
-          routePoints = [];
-          if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-          }
-        }
-        selectedTrain = id;
-        updatePanel(t, lat, lng);
-      });
-
-      markers[id] = marker;
-
-    } else {
-      markers[id].setLatLng([lat, lng]);
-      markers[id].setStyle({ fillColor: getColor(t.status) });
-    }
-
-    if (id === selectedTrain) {
-      updatePanel(t, lat, lng);
-
-      if (showRoute) {
-        const lastPoint = routePoints[routePoints.length - 1];
-        if (!lastPoint || lastPoint[0] !== lat || lastPoint[1] !== lng) {
-          routePoints.push([lat, lng]);
-        }
-
-        if (routeLine) {
-          map.removeLayer(routeLine);
-        }
-        routeLine = L.polyline(routePoints, { color: "blue", weight: 3 }).addTo(map);
-      }
+  // remove marcadores de comboios que deixaram de existir
+  for (const id in markers) {
+    if (!(id in trains)) {
+      map.removeLayer(markers[id]);
+      delete markers[id];
+      if (id === selectedTrain) { selectedTrain = null; clearRoute(); }
     }
   }
+
+  for (const id in trains) {
+    const t = trains[id];
+    if (t.lat == null || t.lng == null) continue;
+
+    if (!markers[id]) {
+      const m = L.circleMarker([t.lat, t.lng], markerStyle(id, t)).addTo(map);
+      m.bindTooltip("Comboio " + id);
+      m.on("click", function() { selectTrain(id, false); });
+      markers[id] = m;
+    } else {
+      markers[id].setLatLng([t.lat, t.lng]);
+      markers[id].setStyle(markerStyle(id, t));
+    }
+
+    // descarrilamento: marcador a pulsar
+    const el = markers[id].getElement && markers[id].getElement();
+    if (el) el.classList.toggle("derail", t.status === "derailment");
+
+    if (id === selectedTrain && showRoute) {
+      const last = routePoints[routePoints.length - 1];
+      if (!last || last[0] !== t.lat || last[1] !== t.lng) routePoints.push([t.lat, t.lng]);
+      if (routeLine) routeLine.setLatLngs(routePoints);
+      else routeLine = L.polyline(routePoints, { color: "#38b6ff", weight: 3 }).addTo(map);
+    }
+  }
+
+  updatePanel();
+  renderList();
+  const n = Object.keys(trains).length;
+  $("cnt").textContent = n + (n === 1 ? " comboio" : " comboios");
+  $("upd").textContent = new Date().toTimeString().slice(0, 8);
 });
 </script>
 
