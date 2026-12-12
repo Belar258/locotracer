@@ -7,6 +7,8 @@
 
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- rotação do mapa (plugin leaflet-rotate, licença GPL-3.0); sem ele o mapa funciona, só sem rotação -->
+<script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
 <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
 
@@ -28,7 +30,8 @@ header h1{margin:0;font-size:18px;letter-spacing:3px;color:var(--acc)}
 
 main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 290px;gap:8px;padding:8px}
 .pn{background:var(--pn);border:1px solid var(--ln);border-radius:4px;display:flex;flex-direction:column;min-height:0;min-width:0;overflow:hidden}
-.pn>h2{margin:0;padding:5px 10px;font-size:11px;letter-spacing:2px;color:var(--dim);border-bottom:1px solid var(--ln);display:flex;justify-content:space-between;font-weight:400}
+.pn>h2,.sec{margin:0;padding:5px 10px;font-size:11px;letter-spacing:2px;color:var(--dim);border-bottom:1px solid var(--ln);display:flex;justify-content:space-between;font-weight:400}
+.sec{margin:14px -8px 8px;border-top:1px solid var(--ln)}
 .bd{padding:8px;overflow:auto;flex:1;min-height:0}
 #map{flex:1;min-height:0}
 
@@ -38,9 +41,13 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:1fr 290px;gap:8px;pa
 .big{font-size:18px;color:var(--acc)}
 .t-dim{color:var(--dim)}.t-bad{color:var(--bad)}.t-warn{color:var(--warn)}.t-ok{color:var(--ok)}
 
-button{background:#1c3350;color:var(--tx);border:1px solid var(--acc);padding:6px 12px;font:inherit;cursor:pointer;border-radius:3px;width:100%;margin-top:10px}
-button:hover{background:#25456b}
+button{background:#1c3350;color:var(--tx);border:1px solid var(--acc);padding:6px 10px;font:inherit;cursor:pointer;border-radius:3px}
+button:hover:not(:disabled){background:#25456b}
+button:disabled{opacity:.4;cursor:not-allowed}
 button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
+.btns{display:flex;gap:6px;margin-top:10px}
+.btns button{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
 
 #list .row{display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:center;padding:4px 2px;border-bottom:1px solid #1d2d42;cursor:pointer}
 #list .row:hover{background:#1a2c44}
@@ -49,7 +56,9 @@ button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 
 /* Mapa escuro: só os mosaicos são filtrados; marcadores e rota mantêm as cores */
 .leaflet-container{background:var(--bg);font:inherit}
-.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.9) saturate(.5)}
+.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.9) saturate(.5);transition:filter .5s}
+/* holofote: com um comboio selecionado, o fundo escurece e o comboio destaca-se */
+#map.spot .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.55) contrast(.9) saturate(.4)}
 .leaflet-bar{border:1px solid var(--ln)!important;box-shadow:none!important}
 .leaflet-bar a{background:var(--pn)!important;color:var(--tx)!important;border-bottom:1px solid var(--ln)!important}
 .leaflet-bar a:hover{background:#1c3350!important}
@@ -59,8 +68,10 @@ button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 .leaflet-tooltip-top:before{border-top-color:var(--ln)}
 @keyframes pulse{50%{stroke-opacity:.15;stroke-width:7px}}
 .derail{animation:pulse 1s infinite}
+@keyframes halo{0%{stroke-opacity:.9}100%{stroke-opacity:.1}}
+.halo{animation:halo 1.6s ease-out infinite}
 
-@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,.8fr)}}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,.9fr)}}
 </style>
 </head>
 
@@ -75,14 +86,31 @@ button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 </header>
 
 <main>
-  <section class="pn"><h2><span>MAPA</span><span id="mapInfo" class="t-dim"></span></h2><div id="map"></div></section>
+  <section class="pn"><h2><span>MAPA</span><span id="mapInfo" class="t-dim">VISTA GLOBAL</span></h2><div id="map"></div></section>
 
   <aside class="pn">
     <h2><span>COMBOIO SELECIONADO</span></h2>
     <div class="bd">
       <div id="trainInfo" class="t-dim">Selecione um comboio no mapa ou na lista.</div>
-      <button id="bRoute" onclick="toggleRoute()">Rota: OFF</button>
-      <h2 style="margin:14px -8px 6px;padding:5px 10px;border-top:1px solid var(--ln);border-bottom:1px solid var(--ln)"><span>COMBOIOS</span></h2>
+      <div class="btns">
+        <button id="bFollow" disabled>Seguir: ON</button>
+        <button id="bGlobal">Vista global</button>
+      </div>
+      <div class="btns"><button id="bRoute">Rota: OFF</button></div>
+
+      <div class="sec" id="orientTitle"><span>ORIENTAÇÃO DO MAPA</span><span id="rotTxt">0°</span></div>
+      <div id="orient">
+        <input type="range" id="rot" min="0" max="359" step="1" value="0" aria-label="Rotação do mapa">
+        <div class="btns">
+          <button id="bRotL">−15°</button>
+          <button id="bNorth">Norte</button>
+          <button id="bRotR">+15°</button>
+        </div>
+        <div class="btns"><button id="bHead" disabled>Rumo ↑: OFF</button></div>
+        <div class="t-dim" style="margin-top:6px;font-size:11px">Shift + roda do rato também roda o mapa.</div>
+      </div>
+
+      <div class="sec"><span>COMBOIOS</span></div>
       <div id="list"></div>
     </div>
   </aside>
@@ -102,7 +130,7 @@ var firebaseConfig = {
 firebase.initializeApp(firebaseConfig);
 var db = firebase.database();
 
-var map = L.map("map").setView([-25.9, 32.5], 12);
+var map = L.map("map", { rotate: true, bearing: 0, touchRotate: true, rotateControl: false }).setView([-25.9, 32.5], 12);
 L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "© OpenStreetMap"
 }).addTo(map);
@@ -110,6 +138,10 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
 let markers = {};
 let lastData = {};
 let selectedTrain = null;
+let follow = true;        // a seguir o comboio selecionado
+let headingUp = false;    // mapa orientado pelo rumo do comboio
+let didFit = false;       // vista global inicial já feita
+let halo = null;          // anel do "holofote"
 let showRoute = false;
 let routePoints = [];
 let routeLine = null;
@@ -117,6 +149,7 @@ let routeLine = null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const val = (x, u) => (x == null || x === "") ? "—" : x + (u || "");
+const canRotate = () => typeof map.setBearing === "function";
 
 // Estados: cores do SCADA (verde = ok, âmbar = atenção, vermelho = alarme)
 const STATUS = {
@@ -127,14 +160,32 @@ const STATUS = {
 const statusOf = s => STATUS[s] || { c: "#6f8aa6", led: "", t: String(s == null ? "—" : s).toUpperCase() };
 
 function markerStyle(id, t) {
-  const sel = id === selectedTrain;
-  return {
-    radius: sel ? 10 : 8,
-    color: sel ? "#38b6ff" : "#0d1520",
-    weight: sel ? 3 : 2,
-    fillColor: statusOf(t.status).c,
-    fillOpacity: 0.95
-  };
+  const spot = selectedTrain != null;
+  if (id === selectedTrain) {
+    return { radius: 11, color: "#38b6ff", weight: 3, opacity: 1, fillColor: statusOf(t.status).c, fillOpacity: 1 };
+  }
+  // com um comboio em destaque, os restantes ficam esbatidos
+  return { radius: spot ? 6 : 8, color: "#0d1520", weight: 2, opacity: spot ? 0.5 : 1,
+           fillColor: statusOf(t.status).c, fillOpacity: spot ? 0.45 : 0.95 };
+}
+
+function restyleAll() {
+  for (const k in markers) markers[k].setStyle(markerStyle(k, lastData[k] || {}));
+  if (markers[selectedTrain]) markers[selectedTrain].bringToFront();
+}
+
+function updateUI() {
+  $("map").classList.toggle("spot", selectedTrain != null);
+  $("mapInfo").textContent = selectedTrain == null ? "VISTA GLOBAL"
+    : (follow ? "A SEGUIR · " : "LIVRE · ") + selectedTrain;
+  $("bFollow").disabled = selectedTrain == null;
+  $("bFollow").textContent = "Seguir: " + (follow ? "ON" : "OFF");
+  $("bFollow").className = follow && selectedTrain != null ? "on" : "";
+  $("bHead").disabled = selectedTrain == null || !canRotate();
+  $("bHead").textContent = "Rumo ↑: " + (headingUp ? "ON" : "OFF");
+  $("bHead").className = headingUp ? "on" : "";
+  $("bRoute").textContent = "Rota: " + (showRoute ? "ON" : "OFF");
+  $("bRoute").className = showRoute ? "on" : "";
 }
 
 function updatePanel() {
@@ -164,7 +215,7 @@ function renderList() {
     const row = document.createElement("div");
     row.className = "row" + (id === selectedTrain ? " sel" : "");
     row.innerHTML = "<i class='led " + s.led + "'></i><b>" + esc(id) + "</b><small>" + esc(s.t) + "</small>";
-    row.onclick = () => selectTrain(id, true);
+    row.onclick = () => selectTrain(id);
     $("list").appendChild(row);
   });
 }
@@ -174,22 +225,104 @@ function clearRoute() {
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
 }
 
-function selectTrain(id, pan) {
-  if (selectedTrain !== id) clearRoute();
-  selectedTrain = id;
-  for (const k in markers) markers[k].setStyle(markerStyle(k, lastData[k] || {}));
-  if (markers[id]) markers[id].bringToFront();
-  if (pan && markers[id]) map.panTo(markers[id].getLatLng());
+function removeHalo() {
+  if (halo) { map.removeLayer(halo); halo = null; }
+}
+
+function updateHalo() {
+  const m = markers[selectedTrain];
+  if (!m) { removeHalo(); return; }
+  if (!halo) {
+    halo = L.circleMarker(m.getLatLng(), { radius: 20, color: "#38b6ff", weight: 2, fill: false,
+                                           interactive: false, className: "halo" }).addTo(map);
+  } else {
+    halo.setLatLng(m.getLatLng());
+  }
+}
+
+// Vista global: enquadra todos os comboios
+function fitAll() {
+  const pts = Object.keys(markers).map(k => markers[k].getLatLng());
+  if (!pts.length) return;
+  if (pts.length === 1) map.setView(pts[0], 15);
+  else map.fitBounds(L.latLngBounds(pts), { padding: [50, 50], maxZoom: 16 });
+}
+
+function goGlobal() {
+  if (headingUp) rotateTo(0, false);   // sai do modo "rumo para cima": volta ao norte
+  selectedTrain = null;
+  follow = true;
+  headingUp = false;
+  clearRoute();
+  removeHalo();
+  restyleAll();
   updatePanel();
   renderList();
+  updateUI();
+  fitAll();
+}
+
+// Holofote: seleciona, aproxima e passa a seguir o comboio
+function selectTrain(id) {
+  if (selectedTrain !== id) clearRoute();
+  selectedTrain = id;
+  follow = true;
+  restyleAll();
+  updateHalo();
+  updatePanel();
+  renderList();
+  updateUI();
+  if (markers[id]) map.flyTo(markers[id].getLatLng(), Math.max(map.getZoom(), 16), { duration: 0.8 });
+}
+
+function setFollow(on) {
+  follow = on;
+  updateUI();
+  if (on && markers[selectedTrain]) map.panTo(markers[selectedTrain].getLatLng());
 }
 
 function toggleRoute() {
   showRoute = !showRoute;
-  $("bRoute").textContent = "Rota: " + (showRoute ? "ON" : "OFF");
-  $("bRoute").className = showRoute ? "on" : "";
   if (!showRoute) clearRoute();
+  updateUI();
 }
+
+// ---- Orientação do mapa (rotação) ----
+function syncRotation() {
+  if (!canRotate()) return;
+  const b = Math.round(((map.getBearing() % 360) + 360) % 360);
+  $("rot").value = b;
+  $("rotTxt").textContent = b + "°";
+}
+function rotateTo(deg, manual) {
+  if (!canRotate()) return;
+  if (manual && headingUp) { headingUp = false; updateUI(); }
+  map.setBearing(((deg % 360) + 360) % 360);
+  syncRotation();
+}
+function toggleHeadingUp() {
+  headingUp = !headingUp;
+  updateUI();
+  const t = lastData[selectedTrain];
+  if (headingUp && t && t.heading != null) rotateTo(360 - Number(t.heading), false);
+  else if (!headingUp) rotateTo(0, false);
+}
+
+$("bRoute").onclick = toggleRoute;
+$("bGlobal").onclick = goGlobal;
+$("bFollow").onclick = () => setFollow(!follow);
+$("bHead").onclick = toggleHeadingUp;
+$("rot").oninput = e => rotateTo(Number(e.target.value), true);
+$("bRotL").onclick = () => rotateTo(map.getBearing() - 15, true);
+$("bRotR").onclick = () => rotateTo(map.getBearing() + 15, true);
+$("bNorth").onclick = () => rotateTo(0, true);
+if (!canRotate()) { $("orient").style.display = "none"; $("orientTitle").style.display = "none"; }
+else map.on("rotate", syncRotation);          // rotação com Shift+roda ou com os dedos
+map.on("dragstart", function() {               // arrastar o mapa pausa o "seguir"
+  if (selectedTrain != null && follow) { follow = false; updateUI(); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") goGlobal(); });
+updateUI();
 
 // Estado da ligação ao Firebase
 db.ref(".info/connected").on("value", function(snap) {
@@ -207,7 +340,7 @@ db.ref("trains").on("value", function(snapshot) {
     if (!(id in trains)) {
       map.removeLayer(markers[id]);
       delete markers[id];
-      if (id === selectedTrain) { selectedTrain = null; clearRoute(); }
+      if (id === selectedTrain) { removeHalo(); selectedTrain = null; clearRoute(); updateUI(); }
     }
   }
 
@@ -218,7 +351,7 @@ db.ref("trains").on("value", function(snapshot) {
     if (!markers[id]) {
       const m = L.circleMarker([t.lat, t.lng], markerStyle(id, t)).addTo(map);
       m.bindTooltip("Comboio " + id);
-      m.on("click", function() { selectTrain(id, false); });
+      m.on("click", function() { selectTrain(id); });
       markers[id] = m;
     } else {
       markers[id].setLatLng([t.lat, t.lng]);
@@ -235,6 +368,17 @@ db.ref("trains").on("value", function(snapshot) {
       if (routeLine) routeLine.setLatLngs(routePoints);
       else routeLine = L.polyline(routePoints, { color: "#38b6ff", weight: 3 }).addTo(map);
     }
+  }
+
+  // vista global inicial: enquadra todos os comboios na primeira leitura
+  if (!didFit && Object.keys(markers).length) { didFit = true; fitAll(); }
+
+  // holofote: anel junto ao comboio e câmara atrás dele
+  if (selectedTrain != null && markers[selectedTrain]) {
+    updateHalo();
+    if (follow) map.panTo(markers[selectedTrain].getLatLng(), { animate: true, duration: 0.8 });
+    const h = lastData[selectedTrain].heading;
+    if (headingUp && h != null) rotateTo(360 - Number(h), false);
   }
 
   updatePanel();
