@@ -14,17 +14,7 @@
 
 <style>
 /* Paleta e tipografia iguais às do RAILWAY SCADA */
-:root{
-  --bg:#0d1520;
-  --pn:#142033;
-  --ln:#25384f;
-  --tx:#cfe0f2;
-  --dim:#6f8aa6;
-  --ok:#2ecc71;
-  --warn:#f5b301;
-  --bad:#ff4d4d;
-  --acc:#38b6ff;
-}
+:root{--bg:#0d1520;--pn:#142033;--ln:#25384f;--tx:#cfe0f2;--dim:#6f8aa6;--ok:#2ecc71;--warn:#f5b301;--bad:#ff4d4d;--acc:#38b6ff}
 *{box-sizing:border-box}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.4 "Consolas","Roboto Mono",monospace;display:flex;flex-direction:column}
@@ -57,7 +47,9 @@ button:disabled{opacity:.4;cursor:not-allowed}
 button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 .btns{display:flex;gap:6px;margin-top:10px}
 .btns button{flex:1}
-input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
+.compass{width:46px;height:46px;border-radius:50%;background:var(--pn);border:1px solid var(--ln);cursor:pointer}
+.compass:hover{background:#1c3350;border-color:var(--acc)}
+.compass svg{display:block}
 
 #list .row{display:grid;grid-template-columns:14px 1fr auto;gap:8px;align-items:center;padding:4px 2px;border-bottom:1px solid #1d2d42;cursor:pointer}
 #list .row:hover{background:#1a2c44}
@@ -65,15 +57,11 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
 #list small{color:var(--dim)}
 
 /* Mapa escuro: só os mosaicos são filtrados; marcadores e rota mantêm as cores */
-.leaflet-container{background:var(#0d1520);font:inherit}
-.leaflet-tile-pane{
-  filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(1.05) saturate(.65);
-  transition:filter .5s;
-}
-/* holofote: com um comboio selecionado, o fundo escurece e o comboio destaca-se */
-#map.spot .leaflet-tile-pane{
-  filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(1.05) saturate(.65);
-}
+.leaflet-container{background:var(--bg);font:inherit}
+/* mosaicos em azul escuro: duotone do filtro SVG #mapTint (definido no início do body) */
+.leaflet-tile-pane{filter:url(#mapTint);transition:opacity .5s}
+/* holofote: com um comboio selecionado, o fundo esmorece e o comboio destaca-se (ajuste o 0.65) */
+#map.spot .leaflet-tile-pane{opacity:.65}
 .leaflet-bar{border:1px solid var(--ln)!important;box-shadow:none!important}
 .leaflet-bar a{background:var(--pn)!important;color:var(--tx)!important;border-bottom:1px solid var(--ln)!important}
 .leaflet-bar a:hover{background:#1c3350!important}
@@ -91,6 +79,18 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
 </head>
 
 <body>
+
+<!-- duotone azul: terreno ~ #16202d, estradas ~ #0b131f, água mais clara; harmoniza com o RAILWAY SCADA -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="mapTint" color-interpolation-filters="sRGB">
+      <feColorMatrix type="matrix" values="-0.1467 -0.4935 -0.0498 0 0.735
+                                           -0.1697 -0.5707 -0.0576 0 0.873
+                                           -0.1939 -0.6523 -0.0658 0 1.032
+                                           0 0 0 1 0"/>
+    </filter>
+  </defs>
+</svg>
 
 <header>
   <h1>RAILVIEW</h1>
@@ -112,18 +112,6 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:8px 0 2px}
         <button id="bGlobal">Vista global</button>
       </div>
       <div class="btns"><button id="bRoute">Rota: OFF</button></div>
-
-      <div class="sec" id="orientTitle"><span>ORIENTAÇÃO DO MAPA</span><span id="rotTxt">0°</span></div>
-      <div id="orient">
-        <input type="range" id="rot" min="0" max="359" step="1" value="0" aria-label="Rotação do mapa">
-        <div class="btns">
-          <button id="bRotL">−15°</button>
-          <button id="bNorth">Norte</button>
-          <button id="bRotR">+15°</button>
-        </div>
-        <div class="btns"><button id="bHead" disabled>Rumo ↑: OFF</button></div>
-        <div class="t-dim" style="margin-top:6px;font-size:11px">Shift + roda do rato também roda o mapa.</div>
-      </div>
 
       <div class="sec"><span>COMBOIOS</span></div>
       <div id="list"></div>
@@ -154,7 +142,6 @@ let markers = {};
 let lastData = {};
 let selectedTrain = null;
 let follow = true;        // a seguir o comboio selecionado
-let headingUp = false;    // mapa orientado pelo rumo do comboio
 let didFit = false;       // vista global inicial já feita
 let halo = null;          // anel do "holofote"
 let showRoute = false;
@@ -196,9 +183,6 @@ function updateUI() {
   $("bFollow").disabled = selectedTrain == null;
   $("bFollow").textContent = "Seguir: " + (follow ? "ON" : "OFF");
   $("bFollow").className = follow && selectedTrain != null ? "on" : "";
-  $("bHead").disabled = selectedTrain == null || !canRotate();
-  $("bHead").textContent = "Rumo ↑: " + (headingUp ? "ON" : "OFF");
-  $("bHead").className = headingUp ? "on" : "";
   $("bRoute").textContent = "Rota: " + (showRoute ? "ON" : "OFF");
   $("bRoute").className = showRoute ? "on" : "";
 }
@@ -264,10 +248,8 @@ function fitAll() {
 }
 
 function goGlobal() {
-  if (headingUp) rotateTo(0, false);   // sai do modo "rumo para cima": volta ao norte
   selectedTrain = null;
   follow = true;
-  headingUp = false;
   clearRoute();
   removeHalo();
   restyleAll();
@@ -302,37 +284,41 @@ function toggleRoute() {
   updateUI();
 }
 
-// ---- Orientação do mapa (rotação) ----
+// ---- Bússola: mostra o norte e, ao clicar, repõe a orientação ----
+// (o mapa continua a rodar com Shift + roda do rato ou com dois dedos)
+let compassNeedle = null;
 function syncRotation() {
-  if (!canRotate()) return;
-  const b = Math.round(((map.getBearing() % 360) + 360) % 360);
-  $("rot").value = b;
-  $("rotTxt").textContent = b + "°";
+  if (!compassNeedle) return;
+  const b = ((map.getBearing() % 360) + 360) % 360;
+  compassNeedle.setAttribute("transform", "rotate(" + b + " 23 23)");   // o norte roda com o mapa
 }
-function rotateTo(deg, manual) {
-  if (!canRotate()) return;
-  if (manual && headingUp) { headingUp = false; updateUI(); }
-  map.setBearing(((deg % 360) + 360) % 360);
+if (canRotate()) {
+  const Compass = L.Control.extend({
+    options: { position: "topright" },
+    onAdd: function() {
+      const d = L.DomUtil.create("div", "compass");
+      d.title = "Norte · clique para repor · Shift + roda do rato roda o mapa";
+      d.innerHTML =
+        '<svg width="46" height="46" viewBox="0 0 46 46" aria-label="Bússola">' +
+        '<g class="needle">' +
+        '<polygon points="23,12 28,23 18,23" fill="#ff4d4d"/>' +
+        '<polygon points="23,34 28,23 18,23" fill="#6f8aa6"/>' +
+        '<text x="23" y="9.5" text-anchor="middle" font-size="8" font-weight="bold" fill="#38b6ff" font-family="Consolas,monospace">N</text>' +
+        '</g><circle cx="23" cy="23" r="2.2" fill="#0d1520" stroke="#cfe0f2" stroke-width="1"/></svg>';
+      compassNeedle = d.querySelector(".needle");
+      L.DomEvent.disableClickPropagation(d);
+      L.DomEvent.on(d, "click", function() { map.setBearing(0); });
+      return d;
+    }
+  });
+  new Compass().addTo(map);
+  map.on("rotate", syncRotation);
   syncRotation();
-}
-function toggleHeadingUp() {
-  headingUp = !headingUp;
-  updateUI();
-  const t = lastData[selectedTrain];
-  if (headingUp && t && t.heading != null) rotateTo(360 - Number(t.heading), false);
-  else if (!headingUp) rotateTo(0, false);
 }
 
 $("bRoute").onclick = toggleRoute;
 $("bGlobal").onclick = goGlobal;
 $("bFollow").onclick = () => setFollow(!follow);
-$("bHead").onclick = toggleHeadingUp;
-$("rot").oninput = e => rotateTo(Number(e.target.value), true);
-$("bRotL").onclick = () => rotateTo(map.getBearing() - 15, true);
-$("bRotR").onclick = () => rotateTo(map.getBearing() + 15, true);
-$("bNorth").onclick = () => rotateTo(0, true);
-if (!canRotate()) { $("orient").style.display = "none"; $("orientTitle").style.display = "none"; }
-else map.on("rotate", syncRotation);          // rotação com Shift+roda ou com os dedos
 map.on("dragstart", function() {               // arrastar o mapa pausa o "seguir"
   if (selectedTrain != null && follow) { follow = false; updateUI(); }
 });
@@ -392,8 +378,6 @@ db.ref("trains").on("value", function(snapshot) {
   if (selectedTrain != null && markers[selectedTrain]) {
     updateHalo();
     if (follow) map.panTo(markers[selectedTrain].getLatLng(), { animate: true, duration: 0.8 });
-    const h = lastData[selectedTrain].heading;
-    if (headingUp && h != null) rotateTo(360 - Number(h), false);
   }
 
   updatePanel();
