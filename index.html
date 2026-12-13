@@ -1,4 +1,4 @@
-!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pt">
 <head>
 <meta charset="utf-8">
@@ -47,7 +47,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 .btns{display:flex;gap:6px;margin-top:10px}
 .btns button{flex:1}
-.compass{width:46px;height:46px;border-radius:50%;background:var(--pn);border:1px solid var(--ln);cursor:pointer}
+.compass{width:46px;height:46px;border-radius:50%;background:var(--pn);border:2px solid #4a6b8f;cursor:pointer}
 .compass:hover{background:#1c3350;border-color:var(--acc)}
 .compass svg{display:block}
 
@@ -80,13 +80,13 @@ button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
 
 <body>
 
-<!-- duotone azul: terreno ~ #16202d, estradas ~ #0b131f, água mais clara; harmoniza com o RAILWAY SCADA -->
+<!-- cores do mapa: terreno azul-marinho (~#192331), estradas escuras com contorno claro, parques verdes, água azul sem clarear o fundo -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <filter id="mapTint" color-interpolation-filters="sRGB">
-      <feColorMatrix type="matrix" values="-0.1467 -0.4935 -0.0498 0 0.735
-                                           -0.1697 -0.5707 -0.0576 0 0.873
-                                           -0.1939 -0.6523 -0.0658 0 1.032
+      <feColorMatrix type="matrix" values="0.6040 -1.3321 -0.1345 0 0.8965
+                                           -0.4247 -0.4286 -0.1442 0 1.0733
+                                           -0.4550 -1.5305 0.8455 0 1.2843
                                            0 0 0 1 0"/>
     </filter>
   </defs>
@@ -111,7 +111,10 @@ button.on{background:#25456b;box-shadow:0 0 8px rgba(56,182,255,.4)}
         <button id="bFollow" disabled>Seguir: ON</button>
         <button id="bGlobal">Vista global</button>
       </div>
-      <div class="btns"><button id="bRoute">Rota: OFF</button></div>
+      <div class="btns">
+        <button id="bRoute">Rota: OFF</button>
+        <button id="bHead" disabled>Rumo ↑: OFF</button>
+      </div>
 
       <div class="sec"><span>COMBOIOS</span></div>
       <div id="list"></div>
@@ -142,11 +145,86 @@ let markers = {};
 let lastData = {};
 let selectedTrain = null;
 let follow = true;        // a seguir o comboio selecionado
+let headingUp = false;    // mapa orientado pelo rumo do comboio
 let didFit = false;       // vista global inicial já feita
 let halo = null;          // anel do "holofote"
 let showRoute = false;
 let routePoints = [];
 let routeLine = null;
+
+// ---- Linha férrea em destaque ----
+// Os mosaicos não permitem estilizar só as ferrovias, por isso desenham-se por cima (dados OSM via Overpass):
+// contorno azul (borda), linha clara e travessas escuras. Falhas de rede são ignoradas: o mapa continua igual.
+const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
+const RAIL_MIN_ZOOM = 11;
+map.createPane("rail");
+map.getPane("rail").style.zIndex = 350;                       // acima dos mosaicos, abaixo dos comboios
+map.attributionControl.addAttribution("Ferrovias © OpenStreetMap (Overpass)");
+const railGroup = L.layerGroup().addTo(map);
+const railIds = new Set();
+let railLayers = [];     // { casing, line, ties }
+let railBounds = null;   // última área carregada
+let railTimer = null, railBusy = false, railLast = 0;
+
+function railStyle(z) {
+  if (z >= 16) return { cas: 8, line: 4, tie: 1.8 };
+  if (z >= 14) return { cas: 6, line: 3, tie: 1.4 };
+  if (z >= 12) return { cas: 4.5, line: 2.2, tie: 0 };
+  return { cas: 3.5, line: 1.6, tie: 0 };
+}
+function applyRailStyle() {
+  const st = railStyle(map.getZoom());
+  railLayers.forEach(r => {
+    const k = r.siding ? 0.6 : 1;
+    r.casing.setStyle({ weight: st.cas * k });
+    r.line.setStyle({ weight: st.line * k });
+    r.ties.setStyle({ weight: st.tie * k, opacity: st.tie ? 0.9 : 0 });
+  });
+}
+function addRail(w) {
+  if (!w || !w.geometry || railIds.has(w.id)) return;
+  railIds.add(w.id);
+  const ll = w.geometry.map(p => [p.lat, p.lon]);
+  const base = { pane: "rail", interactive: false, lineCap: "butt", lineJoin: "round" };
+  const r = {
+    siding: !!(w.tags && w.tags.service),
+    casing: L.polyline(ll, Object.assign({ color: "#38b6ff", opacity: 0.5 }, base)),
+    line:   L.polyline(ll, Object.assign({ color: "#cfe0f2", opacity: 1 }, base)),
+    ties:   L.polyline(ll, Object.assign({ color: "#0d1520", dashArray: "6 6" }, base))
+  };
+  [r.casing, r.line, r.ties].forEach(l => l.addTo(railGroup));
+  railLayers.push(r);
+}
+function scheduleRails() { clearTimeout(railTimer); railTimer = setTimeout(loadRails, 700); }
+async function loadRails() {
+  if (map.getZoom() < RAIL_MIN_ZOOM || railBusy) return;
+  const view = map.getBounds();
+  if (railBounds && railBounds.contains(view)) return;          // já carregado
+  if (Date.now() - railLast < 4000) { scheduleRails(); return; } // não sobrecarregar o serviço
+  const a = view.pad(0.3);
+  const bbox = [a.getSouth(), a.getWest(), a.getNorth(), a.getEast()].map(x => x.toFixed(5)).join(",");
+  const q = '[out:json][timeout:25];way["railway"~"^(rail|light_rail|narrow_gauge|tram|subway)$"](' + bbox + ");out geom;";
+  railBusy = true; railLast = Date.now();
+  for (const url of OVERPASS) {
+    try {
+      const ctl = new AbortController();
+      const to = setTimeout(() => ctl.abort(), 20000);
+      const res = await fetch(url + "?data=" + encodeURIComponent(q), { signal: ctl.signal });
+      clearTimeout(to);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json();
+      if (railIds.size > 4000) { railGroup.clearLayers(); railIds.clear(); railLayers = []; }
+      (data.elements || []).forEach(addRail);
+      applyRailStyle();
+      railBounds = a;
+      break;
+    } catch (e) { console.warn("RailView: ferrovias indisponíveis em", url, e && e.message); }
+  }
+  railBusy = false;
+}
+map.on("moveend", scheduleRails);
+map.on("zoomend", applyRailStyle);
+scheduleRails();
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -183,6 +261,9 @@ function updateUI() {
   $("bFollow").disabled = selectedTrain == null;
   $("bFollow").textContent = "Seguir: " + (follow ? "ON" : "OFF");
   $("bFollow").className = follow && selectedTrain != null ? "on" : "";
+  $("bHead").disabled = selectedTrain == null || !canRotate();
+  $("bHead").textContent = "Rumo ↑: " + (headingUp ? "ON" : "OFF");
+  $("bHead").className = headingUp ? "on" : "";
   $("bRoute").textContent = "Rota: " + (showRoute ? "ON" : "OFF");
   $("bRoute").className = showRoute ? "on" : "";
 }
@@ -248,6 +329,7 @@ function fitAll() {
 }
 
 function goGlobal() {
+  if (headingUp) { headingUp = false; if (canRotate()) map.setBearing(0); }   // sai do "rumo para cima": volta ao norte
   selectedTrain = null;
   follow = true;
   clearRoute();
@@ -307,7 +389,7 @@ if (canRotate()) {
         '</g><circle cx="23" cy="23" r="2.2" fill="#0d1520" stroke="#cfe0f2" stroke-width="1"/></svg>';
       compassNeedle = d.querySelector(".needle");
       L.DomEvent.disableClickPropagation(d);
-      L.DomEvent.on(d, "click", function() { map.setBearing(0); });
+      L.DomEvent.on(d, "click", function() { map.setBearing(0); if (headingUp) { headingUp = false; updateUI(); } });
       return d;
     }
   });
@@ -316,6 +398,15 @@ if (canRotate()) {
   syncRotation();
 }
 
+function toggleHeadingUp() {
+  headingUp = !headingUp;
+  const t = lastData[selectedTrain];
+  if (headingUp && t && t.heading != null) map.setBearing(360 - Number(t.heading));   // sentido de marcha para cima
+  else if (!headingUp) map.setBearing(0);
+  updateUI();
+}
+$("bHead").onclick = toggleHeadingUp;
+if (!canRotate()) $("bHead").style.display = "none";
 $("bRoute").onclick = toggleRoute;
 $("bGlobal").onclick = goGlobal;
 $("bFollow").onclick = () => setFollow(!follow);
@@ -378,6 +469,8 @@ db.ref("trains").on("value", function(snapshot) {
   if (selectedTrain != null && markers[selectedTrain]) {
     updateHalo();
     if (follow) map.panTo(markers[selectedTrain].getLatLng(), { animate: true, duration: 0.8 });
+    const h = lastData[selectedTrain].heading;
+    if (headingUp && canRotate() && h != null) map.setBearing(360 - Number(h));
   }
 
   updatePanel();
